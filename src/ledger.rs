@@ -136,3 +136,106 @@ impl Ledger {
 fn _tx_hash_key(hash: &TxHash, log_index: u64) -> (String, u64) {
     (hash.to_string(), log_index)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::EvmAddress;
+    use std::str::FromStr;
+
+    fn addr(s: &str) -> EvmAddress {
+        EvmAddress::from_str(s).unwrap()
+    }
+
+    const ALICE: &str = "0x1111111111111111111111111111111111111111";
+    const BOB: &str = "0x2222222222222222222222222222222222222222";
+
+    #[test]
+    fn same_idempotency_key_returns_the_same_payout() {
+        let mut ledger = Ledger::new();
+        let (first, created) = ledger
+            .create_payout(
+                "key-1".into(),
+                addr(ALICE),
+                addr(BOB),
+                1_000_000,
+                Chain::Base,
+            )
+            .unwrap();
+        assert!(created);
+        let (second, created_again) = ledger
+            .create_payout(
+                "key-1".into(),
+                addr(ALICE),
+                addr(BOB),
+                1_000_000,
+                Chain::Base,
+            )
+            .unwrap();
+        assert!(!created_again);
+        assert_eq!(first.id, second.id);
+        assert_eq!(ledger.list_payouts().len(), 1);
+    }
+
+    #[test]
+    fn same_key_with_different_amount_is_rejected() {
+        let mut ledger = Ledger::new();
+        ledger
+            .create_payout(
+                "key-1".into(),
+                addr(ALICE),
+                addr(BOB),
+                1_000_000,
+                Chain::Base,
+            )
+            .unwrap();
+        let err = ledger
+            .create_payout(
+                "key-1".into(),
+                addr(ALICE),
+                addr(BOB),
+                2_000_000,
+                Chain::Base,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Idempotency-Key"));
+    }
+
+    #[test]
+    fn duplicate_transfer_event_does_not_double_count() {
+        let mut ledger = Ledger::new();
+        let event = TransferEvent {
+            tx_hash: format!("0x{}", "ab".repeat(32)).parse().unwrap(),
+            log_index: 0,
+            from: addr(ALICE),
+            to: addr(BOB),
+            value_minor: 5_000_000,
+            block_number: 100,
+            chain: Chain::Base,
+        };
+        assert!(!ledger.ingest_event(event.clone()).duplicate);
+        assert!(ledger.ingest_event(event).duplicate);
+        assert_eq!(ledger.balance_minor(&addr(BOB)), 5_000_000);
+        assert_eq!(ledger.balance_minor(&addr(ALICE)), -5_000_000);
+    }
+
+    #[test]
+    fn balance_is_received_minus_sent() {
+        let mut ledger = Ledger::new();
+        let mut n = 0;
+        for (from, to, value) in [(ALICE, BOB, 10_000_000u64), (BOB, ALICE, 3_000_000u64)] {
+            n += 1;
+            ledger.ingest_event(TransferEvent {
+                tx_hash: format!("0x{:064x}", n).parse().unwrap(),
+                log_index: 0,
+                from: addr(from),
+                to: addr(to),
+                value_minor: value,
+                block_number: 100,
+                chain: Chain::Base,
+            });
+        }
+        assert_eq!(ledger.balance_minor(&addr(BOB)), 7_000_000);
+        assert_eq!(ledger.balance_usdc(&addr(BOB)), "7.000000");
+    }
+}

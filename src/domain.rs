@@ -305,3 +305,49 @@ impl IngestEventRequest {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_must_start_with_0x_and_be_40_hex_chars() {
+        assert!("0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
+            .parse::<EvmAddress>()
+            .is_ok());
+        // Normalised to lowercase.
+        let a: EvmAddress = "0x742D35CC6634C0532925A3B844BC454E4438F44E"
+            .parse()
+            .unwrap();
+        assert_eq!(a.as_str(), "0x742d35cc6634c0532925a3b844bc454e4438f44e");
+        assert!("742d35cc6634c0532925a3b844bc454e4438f44e"
+            .parse::<EvmAddress>()
+            .is_err());
+        assert!("0x1234".parse::<EvmAddress>().is_err());
+        assert!("0xZZZZ35cc6634c0532925a3b844bc454e4438f44e"
+            .parse::<EvmAddress>()
+            .is_err());
+    }
+
+    #[test]
+    fn tx_hash_must_be_64_hex_chars() {
+        let ok = format!("0x{}", "ab".repeat(32));
+        assert!(ok.parse::<TxHash>().is_ok());
+        assert!("0x1234".parse::<TxHash>().is_err());
+    }
+
+    #[test]
+    fn money_is_formatted_from_integers_not_floats() {
+        assert_eq!(format_usdc(1_500_000), "1.500000");
+        assert_eq!(format_usdc(50), "0.000050");
+        assert_eq!(format_usdc(0), "0.000000");
+        assert_eq!(format_usdc(-2_000_000), "-2.000000");
+    }
+
+    #[test]
+    fn chain_names_are_case_insensitive() {
+        assert_eq!(Chain::parse("base").unwrap(), Chain::Base);
+        assert_eq!(Chain::parse("BASE").unwrap(), Chain::Base);
+        assert!(Chain::parse("solana").is_err());
+    }
+}
